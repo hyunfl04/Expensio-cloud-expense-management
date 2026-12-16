@@ -1,4 +1,6 @@
 import React, { createContext, useContext, useState } from 'react';
+import { useApp } from '@/contexts/AppContext';
+import { expensioApi } from '@/services/endpoints';
 import type { InvoiceRecord } from '@/types/invoice';
 
 export interface UpdateInvoiceOcrPayload {
@@ -18,6 +20,11 @@ interface InvoiceContextValue {
   markInvoiceVerified: (id: string) => void;
   reprocessInvoiceOcr: (id: string) => void;
   uploadNewInvoice: (fileName: string, fileType: string) => InvoiceRecord;
+  uploadInvoiceToS3: (
+    expenseId: string,
+    file: File,
+    onProgress?: (pct: number) => void
+  ) => Promise<InvoiceRecord>;
 }
 
 const INITIAL_INVOICES: InvoiceRecord[] = [
@@ -201,12 +208,16 @@ const InvoiceContext = createContext<InvoiceContextValue | undefined>(undefined)
 export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { isAuthenticated } = useApp();
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(INITIAL_INVOICES);
 
   const getInvoiceById = (id: string) =>
     invoices.find((inv) => inv.id.toLowerCase() === id.toLowerCase());
 
   const updateInvoiceData = (id: string, payload: UpdateInvoiceOcrPayload) => {
+    if (isAuthenticated) {
+      expensioApi.invoices.updateOcrData(id, payload as unknown as Record<string, unknown>).catch(() => {});
+    }
     setInvoices((prev) =>
       prev.map((inv) =>
         inv.id === id
@@ -234,6 +245,9 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const reprocessInvoiceOcr = (id: string) => {
+    if (isAuthenticated) {
+      expensioApi.invoices.triggerOcr(id).catch(() => {});
+    }
     setInvoices((prev) =>
       prev.map((inv) =>
         inv.id === id
@@ -332,6 +346,70 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({
     return newInvoice;
   };
 
+  const uploadInvoiceToS3 = async (
+    expenseId: string,
+    file: File,
+    onProgress?: (pct: number) => void
+  ): Promise<InvoiceRecord> => {
+    onProgress?.(10);
+    const urlRes = await expensioApi.invoices.createUploadUrl({
+      expenseId,
+      fileName: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      fileSize: file.size,
+    });
+    const { uploadUrl, s3ObjectKey } = urlRes.data.data;
+
+    onProgress?.(40);
+    const putRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+      },
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error(`S3 upload failed with status ${putRes.status}`);
+    }
+
+    onProgress?.(70);
+    const saveRes = await expensioApi.invoices.saveMetadata({
+      expenseId,
+      s3ObjectKey,
+      fileName: file.name,
+      fileType: file.type || 'application/octet-stream',
+    });
+    const saved = saveRes.data.data;
+
+    onProgress?.(85);
+    const ocrRes = await expensioApi.invoices.triggerOcr(saved.id);
+    const processed = ocrRes.data?.data ?? saved;
+    onProgress?.(100);
+
+    const record: InvoiceRecord = {
+      id: String(processed.id ?? saved.id),
+      expenseId,
+      invoiceNumber: String(processed.invoiceNumber ?? `INV-${Date.now()}`),
+      merchant: String(processed.merchant ?? 'Pending OCR Extraction'),
+      taxCode: String(processed.taxCode ?? '—'),
+      invoiceDate: String(processed.invoiceDate ?? new Date().toISOString().slice(0, 10)),
+      subtotal: Number(processed.subtotal ?? 0),
+      taxAmount: Number(processed.taxAmount ?? 0),
+      totalAmount: Number(processed.totalAmount ?? 0),
+      currency: (processed.currency as InvoiceRecord['currency']) ?? 'VND',
+      fileName: file.name,
+      fileType: file.type || 'application/octet-stream',
+      s3ObjectKey,
+      ocrStatus: (processed.ocrStatus as InvoiceRecord['ocrStatus']) ?? 'completed',
+      verificationStatus:
+        (processed.verificationStatus as InvoiceRecord['verificationStatus']) ?? 'needs_review',
+      items: Array.isArray(processed.items) ? processed.items : [],
+    };
+
+    setInvoices((prev) => [record, ...prev]);
+    return record;
+  };
+
   return (
     <InvoiceContext.Provider
       value={{
@@ -341,6 +419,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({
         markInvoiceVerified,
         reprocessInvoiceOcr,
         uploadNewInvoice,
+        uploadInvoiceToS3,
       }}
     >
       {children}

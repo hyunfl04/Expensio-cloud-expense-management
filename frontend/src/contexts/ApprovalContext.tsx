@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useApp } from '@/contexts/AppContext';
+import { expensioApi } from '@/services/endpoints';
 import type { ApprovalRequestRecord } from '@/types/approval';
 
 interface ApprovalContextValue {
@@ -187,12 +189,29 @@ const ApprovalContext = createContext<ApprovalContextValue | undefined>(undefine
 export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { isAuthenticated } = useApp();
   const [approvals, setApprovals] = useState<ApprovalRequestRecord[]>(INITIAL_APPROVALS);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    expensioApi.approvals
+      .pending()
+      .then((res) => {
+        const rows = res.data?.data ?? res.data;
+        if (Array.isArray(rows)) {
+          setApprovals(rows);
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
 
   const getApprovalById = (id: string) =>
     approvals.find((item) => item.id.toLowerCase() === id.toLowerCase());
 
   const approveRequest = (id: string, approverName: string, comment?: string) => {
+    if (isAuthenticated) {
+      expensioApi.approvals.approve(id, comment).catch(() => {});
+    }
     const now = new Date().toISOString();
     setApprovals((prev) =>
       prev.map((item) =>
@@ -217,6 +236,9 @@ export const ApprovalProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const rejectRequest = (id: string, approverName: string, reason: string) => {
+    if (isAuthenticated) {
+      expensioApi.approvals.reject(id, reason).catch(() => {});
+    }
     const now = new Date().toISOString();
     setApprovals((prev) =>
       prev.map((item) =>

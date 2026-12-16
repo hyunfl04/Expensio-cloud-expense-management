@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { expensioApi } from '@/services/endpoints';
+import { registerSessionExpiredHandler } from '@/services/apiClient';
 import type { CompanyTenant, UserProfile, UserRole } from '@/types';
 import type { CurrencyCode } from '@/utils/format';
 
@@ -23,18 +25,26 @@ export interface NotificationPreviewItem {
 export interface RegisterCompanyPayload {
   companyName: string;
   companyEmail: string;
+  companyPhone?: string;
+  address?: string;
+  taxCode?: string;
   fullName: string;
   workEmail: string;
+  password: string;
   defaultCurrency?: CurrencyCode;
 }
 
 interface AppContextValue {
   user: UserProfile;
+  isAuthenticated: boolean;
+  isAuthLoading: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
   setRole: (role: UserRole) => void;
   companies: CompanyTenant[];
   activeCompany: CompanyTenant;
   setActiveCompanyId: (companyId: string) => void;
-  registerCompanyTenant: (payload: RegisterCompanyPayload) => void;
+  registerCompanyTenant: (payload: RegisterCompanyPayload) => Promise<void>;
   loginAsDemoEmail: (email: string) => void;
   currency: CurrencyCode;
   setCurrency: (currency: CurrencyCode) => void;
@@ -169,20 +179,76 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [role, setRole] = useState<UserRole>('EMPLOYEE');
   const [companies, setCompanies] = useState<CompanyTenant[]>(INITIAL_COMPANIES);
   const [activeCompanyId, setActiveCompanyId] = useState<string>(INITIAL_COMPANIES[0].id);
-  const [customAdminProfile, setCustomAdminProfile] = useState<{
-    fullName: string;
-    email: string;
-  } | null>(null);
+  const [authenticatedUser, setAuthenticatedUser] = useState<UserProfile | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [currency, setCurrency] = useState<CurrencyCode>('VND');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [notifications, setNotifications] = useState<NotificationPreviewItem[]>(
     INITIAL_NOTIFICATIONS
   );
 
+  const mapBackendUser = useCallback((u: Record<string, unknown>): UserProfile => {
+    const fullName = String(u.fullName ?? 'User');
+    const tenantId = String(u.tenantId ?? u.companyId ?? 'tenant-1');
+    const companyName = String(u.companyName ?? 'Expensio');
+    return {
+      id: String(u.id ?? ''),
+      fullName,
+      email: String(u.email ?? ''),
+      role: (u.role as UserRole) ?? 'EMPLOYEE',
+      department: String(u.departmentName ?? u.department ?? 'General'),
+      avatarInitials: getInitials(fullName),
+      companyId: tenantId,
+      companyName,
+    };
+  }, []);
+
+  useEffect(() => {
+    registerSessionExpiredHandler(() => {
+      window.localStorage.removeItem('expensio_access_token');
+      setAuthenticatedUser(null);
+    });
+
+    const token = window.localStorage.getItem('expensio_access_token');
+    if (!token) {
+      setIsAuthLoading(false);
+      return;
+    }
+
+    expensioApi.auth
+      .me()
+      .then((res) => {
+        const data = res.data?.data ?? res.data;
+        if (data) {
+          const mapped = mapBackendUser(data);
+          setAuthenticatedUser(mapped);
+          setRole(mapped.role);
+          if (data.defaultCurrency === 'USD' || data.defaultCurrency === 'VND') {
+            setCurrency(data.defaultCurrency);
+          }
+        }
+      })
+      .catch(() => {
+        window.localStorage.removeItem('expensio_access_token');
+        setAuthenticatedUser(null);
+      })
+      .finally(() => {
+        setIsAuthLoading(false);
+      });
+  }, [mapBackendUser]);
+
   const activeCompany = useMemo(
     () =>
-      companies.find((company) => company.id === activeCompanyId) ?? companies[0],
-    [companies, activeCompanyId]
+      authenticatedUser
+        ? {
+            id: authenticatedUser.companyId,
+            name: authenticatedUser.companyName,
+            slug: authenticatedUser.companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            plan: 'Business' as const,
+            defaultCurrency: currency,
+          }
+        : companies.find((company) => company.id === activeCompanyId) ?? companies[0],
+    [companies, activeCompanyId, authenticatedUser, currency]
   );
 
   const handleCompanyChange = (nextCompanyId: string) => {
@@ -193,29 +259,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const registerCompanyTenant = (payload: RegisterCompanyPayload) => {
-    const newId = `tenant-${Date.now()}`;
-    const slug = payload.companyName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
+  const login = async (email: string, password: string) => {
+    const res = await expensioApi.auth.login({ email, password });
+    const { accessToken, user: backendUser } = res.data.data;
+    window.localStorage.setItem('expensio_access_token', accessToken);
+    const mapped = mapBackendUser(backendUser);
+    setAuthenticatedUser(mapped);
+    setRole(mapped.role);
+    if (backendUser.defaultCurrency === 'USD' || backendUser.defaultCurrency === 'VND') {
+      setCurrency(backendUser.defaultCurrency);
+    }
+  };
 
-    const newTenant: CompanyTenant = {
-      id: newId,
-      name: payload.companyName.trim(),
-      slug: slug || newId,
-      plan: 'Business',
-      defaultCurrency: payload.defaultCurrency ?? 'VND',
-    };
+  const logout = async () => {
+    try {
+      await expensioApi.auth.logout();
+    } catch {
+      // Ignore logout API errors
+    } finally {
+      window.localStorage.removeItem('expensio_access_token');
+      setAuthenticatedUser(null);
+    }
+  };
 
-    setCompanies((prev) => [newTenant, ...prev]);
-    setActiveCompanyId(newId);
-    setCurrency(newTenant.defaultCurrency);
-    setCustomAdminProfile({
+  const registerCompanyTenant = async (payload: RegisterCompanyPayload) => {
+    const res = await expensioApi.auth.registerCompany({
+      companyName: payload.companyName.trim(),
+      companyEmail: payload.companyEmail.trim(),
+      companyPhone: payload.companyPhone?.trim() || '0900000000',
+      address: payload.address?.trim() || 'Ho Chi Minh City',
+      taxCode: payload.taxCode?.trim() || undefined,
       fullName: payload.fullName.trim(),
-      email: payload.workEmail.trim(),
+      workEmail: payload.workEmail.trim(),
+      password: payload.password,
     });
-    setRole('COMPANY_ADMIN');
+    const { accessToken, user: backendUser } = res.data.data;
+    window.localStorage.setItem('expensio_access_token', accessToken);
+    const mapped = mapBackendUser(backendUser);
+    setAuthenticatedUser(mapped);
+    setRole(mapped.role);
+    setCompanies((prev) => [
+      {
+        id: mapped.companyId,
+        name: mapped.companyName,
+        slug: mapped.companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        plan: 'Business',
+        defaultCurrency: payload.defaultCurrency ?? 'VND',
+      },
+      ...prev,
+    ]);
+    setCurrency(payload.defaultCurrency ?? 'VND');
   };
 
   const loginAsDemoEmail = (email: string) => {
@@ -232,21 +325,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const user = useMemo<UserProfile>(() => {
+    if (authenticatedUser) {
+      return authenticatedUser;
+    }
     const base = ROLE_PROFILES[role];
-    const override =
-      role === 'COMPANY_ADMIN' && customAdminProfile ? customAdminProfile : null;
-
     return {
       ...base,
-      fullName: override ? override.fullName : base.fullName,
-      email: override ? override.email : base.email,
-      avatarInitials: override
-        ? getInitials(override.fullName)
-        : base.avatarInitials,
       companyId: activeCompany.id,
       companyName: activeCompany.name,
     };
-  }, [role, activeCompany, customAdminProfile]);
+  }, [authenticatedUser, role, activeCompany]);
 
   const unreadCount = useMemo(
     () => notifications.filter((item) => item.unread).length,
@@ -265,6 +353,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const value: AppContextValue = {
     user,
+    isAuthenticated: Boolean(authenticatedUser),
+    isAuthLoading,
+    login,
+    logout,
     setRole,
     companies,
     activeCompany,

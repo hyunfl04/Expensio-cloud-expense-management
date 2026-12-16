@@ -48,6 +48,7 @@ import {
 } from '@/components/ui';
 import { useApp } from '@/contexts/AppContext';
 import { useExpenses } from '@/contexts/ExpenseContext';
+import { expensioApi } from '@/services/endpoints';
 import { DEPARTMENT_SPENDING_DATA } from '@/data/dashboardMockData';
 import { DEPARTMENTS, EXPENSE_CATEGORIES } from '@/types/expense';
 import { formatCurrency, formatDate, type CurrencyCode } from '@/utils/format';
@@ -79,7 +80,7 @@ function formatCompactAxis(value: number, currency: CurrencyCode): string {
 }
 
 export const ReportsPage: React.FC = () => {
-  const { activeCompany, currency } = useApp();
+  const { activeCompany, currency, isAuthenticated } = useApp();
   const { expenses } = useExpenses();
 
   const [dateFrom, setDateFrom] = useState('2026-12-01');
@@ -194,7 +195,32 @@ export const ReportsPage: React.FC = () => {
     setStatusFilter('ALL');
   };
 
-  const downloadExcelCsv = () => {
+  const downloadExcelCsv = async () => {
+    if (isAuthenticated) {
+      try {
+        const res = await expensioApi.reports.exportExcel({
+          from: dateFrom,
+          to: dateTo,
+        });
+        const blob = new Blob([res.data], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `expensio-report-${new Date().toISOString().slice(0, 10)}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        setExportModalOpen(null);
+        toast.success('Exported Excel report from server');
+        return;
+      } catch {
+        toast.error('Failed to export Excel from server');
+        return;
+      }
+    }
     const headers = [
       'Expense ID',
       'Title',
@@ -247,7 +273,30 @@ export const ReportsPage: React.FC = () => {
     toast.success('Exported Excel-compatible CSV report');
   };
 
-  const triggerPdfPrint = () => {
+  const triggerPdfPrint = async () => {
+    if (isAuthenticated) {
+      try {
+        const res = await expensioApi.reports.exportPdf({
+          from: dateFrom,
+          to: dateTo,
+        });
+        const blob = new Blob([res.data], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `expensio-report-${new Date().toISOString().slice(0, 10)}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        setExportModalOpen(null);
+        toast.success('Exported PDF report from server');
+        return;
+      } catch {
+        toast.error('Failed to export PDF from server');
+        return;
+      }
+    }
     setExportModalOpen(null);
     toast.success('Preparing print-ready PDF report...');
     window.setTimeout(() => {

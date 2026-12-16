@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { CardSkeleton, HttpStatusView, TableSkeleton } from '@/components/ui';
 import { useApp } from '@/contexts/AppContext';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
@@ -128,6 +128,17 @@ const ForbiddenScreen: React.FC = () => {
   );
 };
 
+const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated, isAuthLoading } = useApp();
+  if (isAuthLoading) {
+    return <RouteLoadingFallback />;
+  }
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  return <>{children}</>;
+};
+
 const RoleGuard: React.FC<{
   allowedRoles: UserRole[];
   children: React.ReactNode;
@@ -163,7 +174,13 @@ export const AppRouter: React.FC = () => (
         <Route path="/reset-password" element={<ResetPasswordPage />} />
 
         {/* Private Dashboard Routes (DashboardLayout) */}
-        <Route element={<DashboardLayout />}>
+        <Route
+          element={
+            <ProtectedRoute>
+              <DashboardLayout />
+            </ProtectedRoute>
+          }
+        >
           <Route path="/dashboard" element={<DashboardOverviewPage />} />
           <Route path="/design-system" element={<DesignSystemPage />} />
 

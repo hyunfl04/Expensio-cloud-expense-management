@@ -1,0 +1,11 @@
+{
+  "name": "expensio",
+  "private": true,
+  "scripts": {
+    "dev": "node -e \"const { spawn } = require('child_process'); const run = (dir) => spawn('npm', ['run', 'dev'], { cwd: dir, stdio: 'inherit', shell: true }); run('backend'); run('frontend');\"",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "test": "npm --prefix backend test"
+  }
+}

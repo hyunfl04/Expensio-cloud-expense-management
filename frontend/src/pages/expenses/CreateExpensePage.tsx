@@ -26,6 +26,7 @@ import {
 } from '@/components/ui';
 import { useApp } from '@/contexts/AppContext';
 import { useExpenses } from '@/contexts/ExpenseContext';
+import { useInvoices } from '@/contexts/InvoiceContext';
 import {
   DEPARTMENTS,
   EXPENSE_CATEGORIES,
@@ -66,8 +67,9 @@ export const CreateExpensePage: React.FC = () => {
   const isEditMode = Boolean(id);
 
   const navigate = useNavigate();
-  const { user, currency: defaultCurrency } = useApp();
+  const { user, isAuthenticated, currency: defaultCurrency } = useApp();
   const { getExpenseById, createExpense, updateExpense } = useExpenses();
+  const { uploadInvoiceToS3 } = useInvoices();
 
   const existingExpense = id ? getExpenseById(id) : undefined;
 
@@ -135,7 +137,7 @@ export const CreateExpensePage: React.FC = () => {
     );
   }
 
-  const handleFileSelected = (file: File) => {
+  const handleFileSelected = async (file: File) => {
     setUploadError(null);
 
     if (!ACCEPTED_MIME_TYPES.includes(file.type)) {
@@ -148,12 +150,32 @@ export const CreateExpensePage: React.FC = () => {
       return;
     }
 
-    setUploadProgress(15);
+    setUploadProgress(10);
     setAttachment({
       fileName: file.name,
       fileSizeBytes: file.size,
       fileType: file.type,
     });
+
+    if (isAuthenticated) {
+      try {
+        await uploadInvoiceToS3(
+          existingExpense?.id ?? 'pending-expense',
+          file,
+          (pct) => setUploadProgress(pct)
+        );
+        toast.success(`Uploaded ${file.name} to S3 & triggered OCR`);
+      } catch (err: unknown) {
+        const message =
+          (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data
+            ?.message ??
+          (err as { message?: string })?.message ??
+          'Failed to upload invoice to S3.';
+        setUploadError(message);
+        setUploadProgress(0);
+      }
+      return;
+    }
 
     // Simulate S3 presigned URL upload progress
     let progress = 25;

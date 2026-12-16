@@ -77,15 +77,25 @@ export const RegisterCompanyPage: React.FC = () => {
   });
 
   const onSubmit = async (values: RegisterCompanyValues) => {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    registerCompanyTenant({
-      companyName: values.companyName,
-      companyEmail: values.companyEmail,
-      fullName: values.fullName,
-      workEmail: values.workEmail,
-    });
-    toast.success(`Company "${values.companyName}" registered! Welcome, Admin.`);
-    navigate('/dashboard');
+    try {
+      await registerCompanyTenant({
+        companyName: values.companyName,
+        companyEmail: values.companyEmail,
+        companyPhone: values.companyPhone,
+        address: values.address,
+        taxCode: values.taxCode,
+        fullName: values.fullName,
+        workEmail: values.workEmail,
+        password: values.password,
+      });
+      toast.success(`Company "${values.companyName}" registered! Welcome, Admin.`);
+      navigate('/dashboard');
+    } catch (err: unknown) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? 'Registration failed. Please check your details and try again.';
+      toast.error(message);
+    }
   };
 
   return (

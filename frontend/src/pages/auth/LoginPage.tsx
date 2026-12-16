@@ -32,7 +32,7 @@ const DEMO_ACCOUNTS = [
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const { loginAsDemoEmail } = useApp();
+  const { login } = useApp();
 
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -53,17 +53,16 @@ export const LoginPage: React.FC = () => {
 
   const onSubmit = async (values: LoginFormValues) => {
     setAuthError(null);
-    await new Promise((resolve) => setTimeout(resolve, 450));
-
-    // Simulate invalid credential check for explicit spec validation demonstration
-    if (values.password === 'wrongpass') {
-      setAuthError('Invalid email or password. Please verify your credentials.');
-      return;
+    try {
+      await login(values.email, values.password);
+      toast.success('Signed in to Expensio');
+      navigate('/dashboard');
+    } catch (err: unknown) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? 'Invalid email or password. Please verify your credentials.';
+      setAuthError(message);
     }
-
-    loginAsDemoEmail(values.email);
-    toast.success('Signed in to Expensio');
-    navigate('/dashboard');
   };
 
   return (

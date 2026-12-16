@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useApp } from '@/contexts/AppContext';
+import { expensioApi } from '@/services/endpoints';
 import type { ExpenseAttachment, ExpenseCategory, ExpenseRecord, ExpenseStatus } from '@/types/expense';
 import type { CurrencyCode } from '@/utils/format';
 
@@ -278,7 +280,44 @@ const ExpenseContext = createContext<ExpenseContextValue | undefined>(undefined)
 export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { isAuthenticated } = useApp();
   const [expenses, setExpenses] = useState<ExpenseRecord[]>(INITIAL_EXPENSES);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    expensioApi.expenses
+      .list()
+      .then((res) => {
+        const rows = res.data?.data ?? res.data;
+        if (Array.isArray(rows)) {
+          const mapped: ExpenseRecord[] = rows.map((r: Record<string, unknown>) => ({
+            id: String(r.id ?? ''),
+            title: String(r.title ?? ''),
+            category: String(
+              (r.category as { name?: string })?.name ?? r.categoryName ?? r.category ?? 'Other'
+            ) as ExpenseRecord['category'],
+            amount: Number(r.amount ?? 0),
+            currency: (r.currency as ExpenseRecord['currency']) ?? 'VND',
+            expenseDate: String(r.expenseDate ?? r.createdAt ?? new Date().toISOString()).slice(0, 10),
+            department: String(
+              (r.department as { name?: string })?.name ?? r.departmentName ?? r.department ?? 'General'
+            ),
+            description: String(r.description ?? ''),
+            status: String(r.status ?? 'draft').toLowerCase() as ExpenseStatus,
+            createdAt: String(r.createdAt ?? new Date().toISOString()),
+            submittedBy: String(
+              (r.user as { fullName?: string })?.fullName ?? r.submittedBy ?? 'User'
+            ),
+            rejectionReason: r.rejectionReason ? String(r.rejectionReason) : undefined,
+            timeline: Array.isArray(r.timeline) ? r.timeline : [],
+          }));
+          setExpenses(mapped);
+        }
+      })
+      .catch(() => {
+        // Keep fallback state if backend is unreachable
+      });
+  }, [isAuthenticated]);
 
   const getExpenseById = (id: string) =>
     expenses.find((item) => item.id.toLowerCase() === id.toLowerCase());
@@ -325,6 +364,32 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     setExpenses((prev) => [record, ...prev]);
+
+    if (isAuthenticated) {
+      expensioApi.expenses
+        .create({
+          title: input.title,
+          category: input.category,
+          amount: input.amount,
+          currency: input.currency,
+          expenseDate: input.expenseDate,
+          department: input.department,
+          description: input.description,
+        })
+        .then(async (res) => {
+          const created = res.data?.data ?? res.data;
+          if (created?.id) {
+            if (input.submitImmediately) {
+              await expensioApi.expenses.submit(String(created.id)).catch(() => {});
+            }
+            setExpenses((prev) =>
+              prev.map((item) => (item.id === id ? { ...item, id: String(created.id) } : item))
+            );
+          }
+        })
+        .catch(() => {});
+    }
+
     return record;
   };
 
