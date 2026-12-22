@@ -1,6 +1,7 @@
 package com.expensio.repository;
 
 import com.expensio.model.User;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -14,4 +15,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     @EntityGraph(attributePaths = {"tenant", "department"})
     Optional<User> findByIdAndTenantId(UUID id, UUID tenantId);
+
+    @EntityGraph(attributePaths = {"department"})
+    List<User> findAllByTenantIdOrderByCreatedAtDesc(UUID tenantId);
 }
