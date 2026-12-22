@@ -1,0 +1,25 @@
+server:
+  port: 4000
+
+spring:
+  application:
+    name: expensio-backend
+  datasource:
+    url: jdbc:postgresql://localhost:5432/expensio
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:expensio-dev-super-secret-jwt-key-change-in-production-2026}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  cors:
+    allowed-origins: ${CORS_ORIGIN:http://localhost:5173}
