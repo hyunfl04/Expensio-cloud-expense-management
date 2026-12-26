@@ -5,7 +5,7 @@ spring:
   application:
     name: expensio-backend
   datasource:
-    url: jdbc:postgresql://localhost:5432/expensio
+    url: jdbc:postgresql://localhost:5433/expensio
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD:postgres}
     driver-class-name: org.postgresql.Driver
